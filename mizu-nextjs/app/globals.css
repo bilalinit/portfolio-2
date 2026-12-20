@@ -89,18 +89,19 @@ html.lenis:not(.lenis-autoToggle).lenis-stopped { overflow: hidden; }
   padding: clamp(10px, 0.9vw, 16px) clamp(18px, 2.4vw, 40px) 0;
   background: var(--color-surface);
   contain: layout paint;
-  clip-path: inset(0 0 var(--masthead-collapse) 0);
-  transition: clip-path var(--masthead-duration) var(--masthead-ease);
+  /* Move the surface and its bottom rule together so Chrome cannot
+     clip the 1px rule away while compositing a scroll frame. */
+  transform: translateY(calc(-1 * var(--masthead-collapse)));
+  transition: transform var(--masthead-duration) var(--masthead-ease);
 }
 .masthead-row {
   height: var(--masthead-row-height);
-  transform: translateY(calc(var(--masthead-collapse) / -2));
+  /* Offset half the parent travel to preserve the original label path. */
+  transform: translateY(calc(var(--masthead-collapse) / 2));
   transition: transform var(--masthead-duration) var(--masthead-ease);
 }
 .masthead-rule {
   margin-top: clamp(10px, 0.9vw, 15px);
-  transform: translateY(calc(-1 * var(--masthead-collapse)));
-  transition: transform var(--masthead-duration) var(--masthead-ease);
 }
 .masthead-columns {
   display: grid;
@@ -213,6 +214,37 @@ html.lenis:not(.lenis-autoToggle).lenis-stopped { overflow: hidden; }
   .masthead, .masthead-row, .masthead-logo, .masthead-rule, .masthead-heading,
   .masthead-link, .masthead-control, .masthead-column::before, .masthead-divider, .masthead-tile,
   .masthead-tile-content { transition: none; }
+}
+
+/* Sweep the ink across the original glyphs without shifting their baselines. */
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  @supports (background-clip: text) {
+    .ink-enter {
+      background-image: linear-gradient(105deg, var(--color-brand-ink) 37%, #455669 54%, #82909d 70%);
+      background-size: 300% 100%;
+      background-clip: text;
+      animation: inkPass 1850ms cubic-bezier(.32,0,.28,1) backwards;
+    }
+  }
+}
+
+@keyframes inkPass {
+  from { background-position: 88% 0; color: transparent; opacity: 0; }
+  to { background-position: 0 0; color: transparent; opacity: 1; }
+}
+
+/* Keep the incoming page live underneath its fading predecessor. */
+::view-transition-old(root) {
+  z-index: 1;
+  mix-blend-mode: normal;
+  animation: pageLeave 340ms cubic-bezier(.4,0,.2,1) both;
+}
+::view-transition-new(root) {
+  mix-blend-mode: normal;
+  animation: none;
+}
+@keyframes pageLeave {
+  to { opacity: 0; }
 }
 
 @keyframes pageEnter {

@@ -1,24 +1,71 @@
 "use client";
 
-import Link from "next/link";
-import { Manrope } from "next/font/google";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import Link from "@/components/PageLink";
+import { type CSSProperties, Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useMenus } from "@/components/MenuLayer";
-import { MizuMark } from "@/components/icons";
 import styles from "./Hero.module.css";
 
-const wordmarkFont = Manrope({
-  subsets: ["latin"],
-  weight: "300",
-  display: "block",
-  preload: true,
-});
+const expertise = [
+  ["Web development", "Websites & web applications"],
+  ["AI development", "SaaS & intelligent agents"],
+  ["App development", "Desktop & mobile applications"],
+  ["Automation", "Workflows & integrations"],
+  ["Design", "Interfaces & experiences"],
+];
 
-/* Preserve the existing entrance for supporting hero copy. */
-const riseIn = "rise animate-[riseIn_0.9s_cubic-bezier(0.22,0.61,0.36,1)_both]";
-
-/* hero copy — pulled out of the JSX so the layout below stays about layout */
 const tagline = ["Design that", "holds. Code", "that runs."];
+
+function AxisMark() {
+  return (
+    <svg aria-hidden="true" className={styles.axisMark} viewBox="-12 -12 24 24" fill="currentColor">
+      <g className={styles.rotor}>
+        {[0, 90, 180, 270].map((angle) => (
+          <g key={angle} transform={`rotate(${angle})`}>
+            <path
+              className={styles.arm}
+              d="M-4.55-4.55 Q-4-5.1-4-6.2 V-9.6 Q-4-11.6-2-11.6 H2 Q4-11.6 4-9.6 V-6.2 Q4-5.1 4.55-4.55 L1.78-1.78 A2.52 2.52 0 0 0-1.78-1.78 Z"
+            />
+          </g>
+        ))}
+        <circle className={styles.pivot} r="2.3" />
+      </g>
+    </svg>
+  );
+}
+
+function HeroStatement() {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => {
+    const title = heading.current;
+    if (!title) return;
+    let active = true;
+    document.fonts.ready.then(() => {
+      if (!active) return;
+      // Group by the browser's balanced lines without changing the wrapping.
+      const words = Array.from(title.querySelectorAll<HTMLSpanElement>("span > span"));
+      const tops = words.map(word => word.offsetTop);
+      const rows = [...new Set(tops)];
+      words.forEach((word, i) => {
+        word.style.setProperty("--line", String(rows.indexOf(tops[i])));
+      });
+      title.dataset.ready = "true";
+    });
+    return () => { active = false; };
+  }, []);
+
+  return (
+    <h1 ref={heading} className={styles.statement}>
+      {["I build", "websites, apps and agents", "that carry real weight in your business."].map((phrase, i) => (
+        <span key={phrase} className={i === 1 ? styles.accent : undefined}>
+          {i > 0 && " "}
+          {phrase.split(" ").map((word, j) => (
+            <Fragment key={word}>{j > 0 && " "}<span>{word}</span></Fragment>
+          ))}
+        </span>
+      ))}
+    </h1>
+  );
+}
 
 const aboutLinks = ["About"];
 
@@ -86,38 +133,12 @@ const plusLink =
 const colHeading =
   "text-[clamp(12px,0.95vw,14px)] font-normal leading-none tracking-[-0.005em] text-ink";
 
-/* Hero — an editorial masthead above a full-bleed wordmark.
-
-   Top strip: mark + wordmark on the left, a mid band of stacked nav columns
-   separated by a hairline rule, then the two destination tiles and the
-   language label hard right. Below the strip's own rule, the wordmark is set
-   enormous in the light display cut so it spans its column edge to edge,
-   with the brand statement and a small note in a right-hand column that
-   spans the same baseline. The wordmark uses a scoped Manrope Light trial
-   beside the Instrument Sans statement, the site's shared editorial family.
-
-   Tiles and mid columns are desktop-only; below 1025px the strip collapses
-   to the mark + wordmark and the mobile MENU trigger, and the tiles become a
-   full-width row so Contact stays one tap away. */
 export default function Hero({ compact = false }: { compact?: boolean }) {
   /* menu state lives in MenuLayer (root layout) so the panels survive the
      route changes their own links trigger; this component only hosts the
      triggers (mobile MENU button, desktop WORK link) */
   const menus = useMenus();
   const [scrolled, setScrolled] = useState(false);
-  const wordmark = useRef<HTMLHeadingElement>(null);
-  const [wordmarkReady, setWordmarkReady] = useState(false);
-
-  useLayoutEffect(() => {
-    if (compact || !wordmark.current) return;
-    let active = true;
-    const family = getComputedStyle(wordmark.current).fontFamily.split(",")[0];
-    const reveal = () => { if (active) setWordmarkReady(true); };
-    // Start the existing entrance only after its actual glyphs are available.
-    // A fallback font has different advances at this size and shifts MIZU sideways.
-    document.fonts.load(`300 1em ${family}`).then(reveal, reveal);
-    return () => { active = false; };
-  }, [compact]);
 
   // One CSS state controls every moving part, including the dropdown.
   // Publish it before paint so labels and clipping cannot start a frame apart.
@@ -130,31 +151,55 @@ export default function Hero({ compact = false }: { compact?: boolean }) {
     let travel = 0;
     let collapsed = lastY > 48;
     setScrolled(collapsed);
+    let pending: number | undefined;
+
+    const cancelPending = () => {
+      window.clearTimeout(pending);
+      pending = undefined;
+    };
+    const commitDirection = (next: boolean) => {
+      cancelPending();
+      travel = 0;
+      if (next === collapsed) return;
+      collapsed = next;
+      setScrolled(next);
+    };
 
     const onScroll = () => {
       // The mobile menu temporarily fixes the body at the saved scroll offset.
-      if (document.body.style.position === "fixed") return;
+      if (document.body.style.position === "fixed") {
+        cancelPending();
+        travel = 0;
+        return;
+      }
       const nextY = Math.max(0, window.scrollY);
       const delta = nextY - lastY;
       lastY = nextY;
-      // Accumulate small movements in one direction, ignoring trackpad jitter.
-      travel = delta * travel < 0 ? delta : travel + delta;
       if (nextY <= 12) {
-        if (collapsed) setScrolled(false);
-        collapsed = false;
+        commitDirection(false);
+        return;
+      }
+      if (!delta) return;
+      const down = delta > 0;
+      if (down === collapsed) {
+        cancelPending();
         travel = 0;
-      } else if (Math.abs(travel) >= 6) {
-        const nextCollapsed = travel > 0 && nextY > 48;
-        if (nextCollapsed !== collapsed) {
-          collapsed = nextCollapsed;
-          setScrolled(collapsed);
-        }
-        travel = 0;
+        return;
+      }
+      travel += Math.abs(delta);
+      if (down && nextY <= 48) return;
+      // A small reverse pulse can disappear within a few frames. Give it
+      // time to settle, but never delay a full scroll or restart the timer.
+      if (travel >= 14) {
+        commitDirection(down);
+      } else if (travel >= 6 && pending === undefined) {
+        pending = window.setTimeout(() => commitDirection(down), 65);
       }
     };
     window.addEventListener("scroll", onScroll, { passive: true });
 
     return () => {
+      cancelPending();
       window.removeEventListener("scroll", onScroll);
       delete document.documentElement.dataset.mastheadScrolled;
     };
@@ -164,7 +209,7 @@ export default function Hero({ compact = false }: { compact?: boolean }) {
     <section className="relative px-[clamp(18px,2.4vw,40px)] pb-[clamp(22px,2.2vw,38px)]">
       {/* Reserve the expanded height so scrolling never shifts the hero. */}
       <div className="masthead-space" aria-hidden="true" />
-      <header className="masthead" data-menu-open={menus.navOpen}>
+      <header className={`masthead ${compact ? "" : styles.mastheadIntro}`} data-menu-open={menus.navOpen}>
       {/* ── masthead strip ───────────────────────────────────────── */}
       <nav aria-label="Primary" className="masthead-row flex items-center justify-between gap-x-[clamp(16px,2vw,32px)]">
         {/* mark + wordmark */}
@@ -181,9 +226,14 @@ export default function Hero({ compact = false }: { compact?: boolean }) {
           }}
           className="masthead-logo no-underline inline-flex min-h-[44px] items-center gap-[0.42em] text-[clamp(17px,1.5vw,23px)] text-brand-ink select-none max-[1024px]:relative max-[1024px]:z-[530]"
         >
-          <span className="inline-flex items-center gap-[0.42em] leading-none">
-            <MizuMark className="h-[0.68em] w-auto shrink-0 -translate-y-[0.04em]" />
-            <span className="font-normal tracking-[-0.025em]">Mizu</span>
+          <span className={`${styles.slotClip} ${styles.brandClip}`}>
+            <span
+              className={`${styles.slotSlide} inline-flex items-center gap-[0.28em] leading-none`}
+              style={{ "--intro-delay": "80ms" } as CSSProperties}
+            >
+              <AxisMark />
+              <span className="font-normal tracking-[-0.025em]">Mizu</span>
+            </span>
           </span>
         </Link>
 
@@ -192,22 +242,40 @@ export default function Hero({ compact = false }: { compact?: boolean }) {
         <div className="hidden min-[1025px]:flex flex-1 items-center justify-between gap-x-[clamp(24px,3.4vw,64px)] pl-[clamp(24px,4vw,88px)]">
           {/* stacked three-line tagline */}
           <p className="text-[clamp(12px,0.95vw,15px)] font-normal leading-[1.18] tracking-[-0.005em] text-ink max-w-[10ch]">
-            {tagline.map((line) => (
-              <span key={line} className="block">
-                {line}
+            {tagline.map((line, index) => (
+              <span key={line} className={styles.slotClipBlock}>
+                <span
+                  className={`${styles.slotSlide} block`}
+                  style={{ "--intro-delay": `${130 + index * 60}ms` } as CSSProperties}
+                >
+                  {line}
+                </span>
               </span>
             ))}
           </p>
 
           <div className="masthead-columns">
             <Link href="/about" aria-label="About me" className="masthead-column masthead-control">
-              <span className={`masthead-heading ${colHeading}`} aria-hidden={scrolled}>About me</span>
+              <span className={`masthead-heading ${colHeading}`} aria-hidden={scrolled}>
+                <span className={styles.slotClip}>
+                  <span className={`${styles.slotSlide} inline-block`} style={{ "--intro-delay": "210ms" } as CSSProperties}>
+                    About me
+                  </span>
+                </span>
+              </span>
               {aboutLinks.map((label) => (
                 <span key={label} className={`masthead-link ${plusLink}`}>
-                  <span aria-hidden="true" className="text-[1.15em] leading-none">
-                    +
+                  <span className={styles.slotClip}>
+                    <span
+                      className={`${styles.slotSlide} inline-flex items-center gap-1.5`}
+                      style={{ "--intro-delay": "265ms" } as CSSProperties}
+                    >
+                      <span aria-hidden="true" className="text-[1.15em] leading-none">
+                        +
+                      </span>
+                      {label}
+                    </span>
                   </span>
-                  {label}
                 </span>
               ))}
             </Link>
@@ -215,7 +283,7 @@ export default function Hero({ compact = false }: { compact?: boolean }) {
             {/* hairline divider — the only vertical rule in the strip */}
             <span
               aria-hidden="true"
-              className="masthead-divider w-px shrink-0 bg-ink/20"
+              className={`masthead-divider w-px shrink-0 bg-ink/20 ${compact ? "" : styles.dividerDraw}`}
             />
 
               <button
@@ -239,12 +307,25 @@ export default function Hero({ compact = false }: { compact?: boolean }) {
                   if (e.pointerType === "mouse") menus.scheduleWorkClose();
                 }}
               >
-              <span className={`masthead-heading ${colHeading}`} aria-hidden={scrolled}>My expertise</span>
-              <span className={`masthead-link ${plusLink}`}>
-                <span aria-hidden="true" className="text-[1.15em] leading-none">
-                  +
+              <span className={`masthead-heading ${colHeading}`} aria-hidden={scrolled}>
+                <span className={styles.slotClip}>
+                  <span className={`${styles.slotSlide} inline-block`} style={{ "--intro-delay": "280ms" } as CSSProperties}>
+                    My expertise
+                  </span>
                 </span>
-                Work
+              </span>
+              <span className={`masthead-link ${plusLink}`}>
+                <span className={styles.slotClip}>
+                  <span
+                    className={`${styles.slotSlide} inline-flex items-center gap-1.5`}
+                    style={{ "--intro-delay": "335ms" } as CSSProperties}
+                  >
+                    <span aria-hidden="true" className="text-[1.15em] leading-none">
+                      +
+                    </span>
+                    Work
+                  </span>
+                </span>
               </span>
               </button>
           </div>
@@ -252,7 +333,7 @@ export default function Hero({ compact = false }: { compact?: boolean }) {
 
         {/* tiles + language, hard right */}
         <div className="hidden min-[1025px]:flex items-center gap-[clamp(12px,1.4vw,26px)]">
-          {tiles.map((tile) => {
+          {tiles.map((tile, index) => {
             /* the label and arrow swap corners between the two tiles, which
                is what keeps the pair from reading as two copies of one chip */
             const flip = tile.corner === "top-right";
@@ -278,17 +359,24 @@ export default function Hero({ compact = false }: { compact?: boolean }) {
                   data-corner={tile.corner}
                   className="tile-wipe absolute inset-0 -z-10"
                 />
-                <span className="masthead-tile-content flex w-full items-center justify-between gap-2">
-                  <span
-                    aria-hidden="true"
-                    className={
-                      "tile-arrow text-[0.95em] leading-none transition-transform duration-[520ms] " +
-                      `ease-[cubic-bezier(0.22,0.61,0.36,1)] ${arrowShift}`
-                    }
-                  >
-                    {tile.external ? "↗" : "↘"}
+                <span className="masthead-tile-content flex w-full">
+                  <span className={`${styles.slotClipBlock} w-full`}>
+                    <span
+                      className={`${styles.slotSlide} flex w-full items-center justify-between gap-2`}
+                      style={{ "--intro-delay": `${400 + index * 70}ms` } as CSSProperties}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={
+                          "tile-arrow text-[0.95em] leading-none transition-transform duration-[520ms] " +
+                          `ease-[cubic-bezier(0.22,0.61,0.36,1)] ${arrowShift}`
+                        }
+                      >
+                        {tile.external ? "↗" : "↘"}
+                      </span>
+                      <span className="whitespace-nowrap">{tile.label}</span>
+                    </span>
                   </span>
-                  <span className="whitespace-nowrap">{tile.label}</span>
                 </span>
               </>
             );
@@ -297,21 +385,29 @@ export default function Hero({ compact = false }: { compact?: boolean }) {
                near-white page without reintroducing a warm tint. */
             const className = `masthead-tile ${tileBox} ${
               tile.tone === "primary" ? "bg-[#3149f5]" : "bg-[#e5e5e5]"
-            } ${face}`;
+            } ${face} ${compact ? "" : styles.tileEnter}`;
+
+            const tileStyle = compact
+              ? undefined
+              : ({ "--intro-delay": `${350 + index * 70}ms` } as CSSProperties);
 
             return tile.href.startsWith("/") ? (
-              <Link key={tile.label} href={tile.href} className={className}>
+              <Link key={tile.label} href={tile.href} className={className} style={tileStyle}>
                 {body}
               </Link>
             ) : (
-              <a key={tile.label} href={tile.href} className={className}>
+              <a key={tile.label} href={tile.href} className={className} style={tileStyle}>
                 {body}
               </a>
             );
           })}
 
           <span className="text-[clamp(12px,0.95vw,15px)] font-normal leading-none tracking-[-0.005em] text-ink">
-            EN
+            <span className={styles.slotClip}>
+              <span className={`${styles.slotSlide} inline-block`} style={{ "--intro-delay": "500ms" } as CSSProperties}>
+                EN
+              </span>
+            </span>
           </span>
         </div>
 
@@ -323,61 +419,40 @@ export default function Hero({ compact = false }: { compact?: boolean }) {
           onClick={menus.openNav}
           className="masthead-menu-trigger min-[1025px]:hidden min-h-[44px] -mr-2 -my-2 px-2 py-2 text-[12px] font-medium uppercase tracking-[0.05em] text-brand-ink"
         >
-          Menu <span aria-hidden="true" className="ml-1">[=]</span>
+          <span className={styles.slotClip}>
+            <span className={`${styles.slotSlide} inline-block`} style={{ "--intro-delay": "140ms" } as CSSProperties}>
+              Menu <span aria-hidden="true" className="ml-1">[=]</span>
+            </span>
+          </span>
         </button>
       </nav>
 
       {/* ── the strip's own rule ─────────────────────────────────── */}
       <span
         aria-hidden="true"
-        className="masthead-rule block h-px w-full bg-ink/20"
+        className={`masthead-rule block h-px w-full bg-ink/20 ${compact ? "" : styles.ruleDraw}`}
       />
       </header>
 
-      {/* ── wordmark + statement ─────────────────────────────────── */}
-      {!compact && <div className="mt-[clamp(20px,2vw,34px)] grid grid-cols-1 items-start gap-y-[clamp(26px,3vw,48px)] min-[1025px]:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] min-[1025px]:gap-x-[clamp(28px,3.4vw,72px)]">
-        {/* giant wordmark. The cell is the query container and the h1 is
-            sized in cqw against it, so the word always spans the column
-            instead of resting on a guessed-at vw clamp. cqw resolves
-            against the NEAREST ancestor container, which is why @container
-            sits on this wrapper and not on the h1 itself. */}
-        <div className="@container m-0">
-          {/* Container-relative sizing preserves the existing hero grid.
-              Manrope Light at 41cqw occupies about 91% of this column at
-              1440px; recheck letter bounds when changing font or tracking. */}
-          {/* select-none: at 41cqw a stray drag across the masthead would
-              otherwise paint a selection block over a third of the screen.
-              user-select is deliberately NOT "none" on the sr-only copy —
-              it sits inside the h1 so it inherits, and it is the wordmark's
-              only accessible text, so it stays selectable for anyone
-              copying it. */}
-          <h1 ref={wordmark} data-font-ready={wordmarkReady} className={`${wordmarkFont.className} ${styles.wordmark} m-0 select-none text-[41cqw] uppercase leading-[0.74] tracking-[-0.03em] text-brand-ink`}>
-            <span className="sr-only select-text">Mizu</span>
-            <span aria-hidden="true">Mizu</span>
-          </h1>
+      {!compact && (
+        <div className={styles.heroIndex}>
+          <HeroStatement />
+          <div className={styles.directory}>
+            <dl aria-label="Expertise">
+              {expertise.map(([area, description]) => (
+                <div key={area} className={styles.group}>
+                  <dt>{area}</dt>
+                  <dd>{description}</dd>
+                </div>
+              ))}
+            </dl>
+            <p className={styles.since}>
+              <span>Designing and building since</span>
+              <time className="ink-enter" dateTime="2023">2023</time>
+            </p>
+          </div>
         </div>
-
-        {/* right column: the statement, and a small note pinned to the
-            baseline of the wordmark */}
-        <div className="flex flex-col justify-between gap-y-[clamp(28px,3.4vw,56px)] min-[1025px]:pt-[clamp(10px,1.4vw,26px)]">
-          <p
-            className={`${riseIn} ${styles.statement} [animation-delay:0.42s]`}
-          >
-            I build{" "}
-            <span>websites, apps and agents</span> that carry real weight in your
-            business.
-          </p>
-
-          <p
-            hidden
-            className={`${riseIn} m-0 text-[clamp(12px,0.95vw,15px)] font-normal leading-[1.25] tracking-[-0.005em] text-ink/70 [animation-delay:0.55s]`}
-          >
-            Working together
-            <br />
-            since 2023
-          </p>
-        </div>
-      </div>}
+      )}
     </section>
   );
 }
