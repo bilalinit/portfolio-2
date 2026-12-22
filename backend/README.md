@@ -2,8 +2,41 @@
 
 Nami — the brain behind the chat widget on the MIZU site. A single agent
 built with the [OpenAI Agents SDK](https://openai.github.io/openai-agents-python/),
-running on **Gemini** through Google's OpenAI-compatible endpoint. One agent,
-one job, one tool (`get_project_details` loads a project write-up on demand).
+running on **Gemini** through Google's OpenAI-compatible endpoint. Both routes search
+the same local portfolio snapshot before answering. Nami can call
+`search_portfolio` for additional details. No external search service is needed.
+
+## Updating Nami
+
+From the backend folder, run `node sync_knowledge.mjs` (Node 22.18+)
+after changing the site's project, About, service, pricing or contact data.
+Review and commit the regenerated `knowledge/portfolio.json` alongside those changes.
+Run `node sync_knowledge.mjs --check` to detect drift. For additional technical
+facts, edit the optional `knowledge/<project-slug>.md`. Only include public
+information. Restart the backend or redeploy to reload its in-memory index.
+
+The safety gate checks the complete submitted thread. The answering model
+gets the current question, up to six prior messages (3,200 characters combined)
+and up to 2,000 characters per local lookup. Only matching public passages
+enter the instructions. There is no cross-visitor conversation store.
+
+## Invisible Turnstile
+
+Both chat POST endpoints require a fresh X-Turnstile-Token header per request.
+The backend checks Cloudflare Siteverify before either model runs. The widget
+uses action nami_chat and the production hostname mizu-studio.pages.dev.
+Keep the secret in the backend environment only. No Worker or paid plan is needed.
+
+For local development set TURNSTILE_LOCAL_TEST=1 in backend/.env and bind
+the API to 127.0.0.1. Next dev uses Cloudflare's invisible test key. Test
+verification only runs on loopback outside Vercel. Do not expose this setup
+through a tunnel. Production builds use the public Mizu Nami widget key.
+
+For release set TURNSTILE_SECRET_KEY in the Vercel backend's production
+environment. Never set TURNSTILE_LOCAL_TEST there. Publish the frontend with
+its CSP and privacy page before enforcing verification on the backend.
+Older open tabs may need a reload. Coordinate rollback in the reverse order.
+Additional domains need both widget authorization and a server hostname check.
 
 ## API
 
