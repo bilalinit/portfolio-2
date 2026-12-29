@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react"
+import styles from "./Showcase.module.css"
 
 // Keep the original WebGL canvas mounted. The media wrapper reserves its
 // place on the page while the stage expands into the viewport.
@@ -12,10 +13,18 @@ export function useSceneView() {
     const canvas = stage.querySelector<HTMLCanvasElement>("canvas[data-axis-live]")!
     const close = stage.querySelector<HTMLButtonElement>("[data-exit]")!
     const reduced = matchMedia("(prefers-reduced-motion: reduce)")
+    const phone = matchMedia("(pointer: coarse) and (max-width: 600px), (pointer: coarse) and (max-height: 600px)")
+    const portrait = matchMedia("(orientation: portrait)")
+    const orientation = screen.orientation as (ScreenOrientation & {
+      lock?: (orientation: "landscape") => Promise<void>
+    }) | undefined
     const events = new AbortController()
     const options = {signal: events.signal}
     let animation: Animation | undefined
+    let curtain: HTMLDivElement | undefined
+    let mobile = false
     let active = false, closing = false, ownsScreen = false
+    let requestedLock = false
     let tap: PointerEvent | undefined
     const inert: HTMLElement[] = []
 
@@ -55,7 +64,7 @@ export function useSceneView() {
     function setImmersed(value: boolean) {
       if (stage.hasAttribute("data-immersed") === value) return
       stage.toggleAttribute("data-immersed", value)
-      // Notify audio during the entry gesture, including viewport-only fullscreen.
+      // Audio and the renderer share the moment the scene takes over.
       stage.dispatchEvent(new Event("immersionchange"))
     }
     function bounds(box: DOMRect) {
@@ -65,10 +74,63 @@ export function useSceneView() {
         borderRadius: getComputedStyle(slot).borderRadius,
       }
     }
+    // Keep the blackout outside the rotating stage and the inline preview's
+    // mask. The layout changes only after the last opaque frame is reached.
+    function fade(swap: () => void) {
+      const opacity = curtain ? Number(getComputedStyle(curtain).opacity) : 0
+      curtain?.remove()
+      curtain = undefined
+      if (reduced.matches) return swap()
+      const cover = document.createElement("div")
+      cover.className = styles.sceneFade
+      cover.setAttribute("aria-hidden", "true")
+      cover.dataset.sceneFade = ""
+      document.body.appendChild(cover)
+      curtain = cover
+      const out = cover.animate([{opacity}, {opacity: 1}], {
+        duration: 650 * (1 - opacity), easing: "ease-in-out", fill: "both",
+      })
+      out.onfinish = () => {
+        if (curtain !== cover) return
+        swap()
+        // Give orientation, the canvas resize and the first WebGL paint
+        // time to settle under black before bringing the scene back.
+        const reveal = cover.animate([{opacity: 1}, {opacity: 0}], {
+          delay: 130, duration: 900, easing: "ease-in-out", fill: "both",
+        })
+        reveal.onfinish = () => {
+          if (curtain !== cover) return
+          cover.remove()
+          curtain = undefined
+        }
+      }
+    }
+    // Use a landscape stage even in browsers that don't offer fullscreen
+    // or orientation lock. As soon as the viewport turns, remove the CSS turn.
+    function orient() {
+      if (!active || !stage.hasAttribute("data-phone")) return
+      stage.toggleAttribute("data-turned", portrait.matches)
+      canvas.dispatchEvent(new Event("viewresize"))
+    }
+    portrait.addEventListener("change", orient, options)
+    function lockLandscape() {
+      if (!active || closing || !stage.hasAttribute("data-phone") || requestedLock ||
+          !ownsScreen || document.fullscreenElement !== document.documentElement || !orientation?.lock) return
+      requestedLock = true
+      void orientation.lock("landscape").catch(() => { requestedLock = false })
+    }
+    function unlock() {
+      if (!requestedLock) return
+      requestedLock = false
+      try { orientation?.unlock() } catch { /* The browser already exited fullscreen. */ }
+    }
     function release() {
       animation?.cancel()
       animation = undefined
-      active = closing = false
+      active = closing = mobile = false
+      unlock()
+      delete stage.dataset.turned
+      delete stage.dataset.phone
       delete stage.dataset.active
       delete stage.dataset.moving
       setImmersed(false)
@@ -82,6 +144,17 @@ export function useSceneView() {
       }
       ownsScreen = false
     }
+    function finishTransition() {
+      if (closing) {
+        release()
+        canvas.focus({preventScroll:true})
+      } else {
+        animation?.cancel()
+        animation = undefined
+        delete stage.dataset.moving
+      }
+      canvas.dispatchEvent(new Event("viewresize"))
+    }
     function transition(from: Keyframe, to: Keyframe) {
       animation?.cancel()
       stage.dataset.moving = ""
@@ -89,24 +162,16 @@ export function useSceneView() {
         duration: reduced.matches ? 0 : closing ? 760 : 1100,
         easing: "cubic-bezier(.65,0,.16,1)", fill: "both",
       })
-      animation.onfinish = () => {
-        if (closing) {
-          release()
-          canvas.focus({preventScroll:true})
-        } else {
-          animation?.cancel()
-          animation = undefined
-          delete stage.dataset.moving
-        }
-        canvas.dispatchEvent(new Event("viewresize"))
+      animation.onfinish = e => {
+        if (e.target === animation) finishTransition()
       }
     }
-    function enter() {
-      if (active) return
-      hideHint()
-      const from = bounds(slot.getBoundingClientRect())
-      active = true
+    function expand() {
       stage.dataset.active = ""
+      if (mobile) {
+        stage.dataset.phone = ""
+        stage.toggleAttribute("data-turned", portrait.matches)
+      }
       setImmersed(true)
       stage.dataset.lenisPrevent = ""
       stage.setAttribute("role", "dialog")
@@ -115,30 +180,58 @@ export function useSceneView() {
       // Disable page controls outside the scene, including the chat launcher.
       for (let node: HTMLElement = stage; node.parentElement && node !== document.body; node = node.parentElement) {
         for (const sibling of node.parentElement.children) {
-          if (sibling instanceof HTMLElement && sibling !== node && !sibling.inert && !sibling.matches("script,style,link")) {
+          if (sibling instanceof HTMLElement && sibling !== node && sibling !== curtain && !sibling.inert && !sibling.matches("script,style,link")) {
             sibling.inert = true
             inert.push(sibling)
           }
         }
       }
-      transition(from, {top:"0px",left:"0px",width:"100%",height:"100%",borderRadius:"0px"})
-      // Some mobile browsers only support video fullscreen. In that case
-      // the same animation still fills the visible browser viewport.
+    }
+    function enter(house?: HTMLButtonElement) {
+      if (active || curtain) return
+      hideHint()
+      active = true
+      mobile = phone.matches
+      if (mobile) {
+        stage.dispatchEvent(new Event("sceneopening"))
+        fade(() => {
+          expand()
+          lockLandscape()
+          canvas.dispatchEvent(new Event("viewresize"))
+          house?.click()
+        })
+      } else {
+        const from = bounds(slot.getBoundingClientRect())
+        expand()
+        transition(from, {})
+      }
+      // Fullscreen needs the original gesture. Defer the orientation lock
+      // until both fullscreen and the opaque cover are ready.
       if (document.fullscreenEnabled && !document.fullscreenElement) {
         ownsScreen = true
         document.documentElement.requestFullscreen().then(() => {
           if ((!active || closing) && document.fullscreenElement === document.documentElement) {
             void document.exitFullscreen().catch(() => {})
-          }
+          } else lockLandscape()
         }).catch(() => { ownsScreen = false })
       }
     }
     function leave() {
       if (!active || closing) return
       closing = true
+      if (mobile) {
+        // A system Back gesture can interrupt the first half of entry.
+        // Suspend any silent audio primed by the tap in that case.
+        if (!stage.hasAttribute("data-immersed")) stage.dispatchEvent(new Event("immersionchange"))
+        fade(finishTransition)
+        return
+      }
       setImmersed(false)
-      const from = bounds(stage.getBoundingClientRect())
-      from.borderRadius = getComputedStyle(stage).borderRadius
+      const style = getComputedStyle(stage)
+      const from = animation ? {
+        top: style.top, left: style.left, width: style.width, height: style.height,
+        borderRadius: style.borderRadius, transform: style.transform,
+      } : {}
       transition(from, bounds(slot.getBoundingClientRect()))
       if (ownsScreen && document.fullscreenElement === document.documentElement) {
         void document.exitFullscreen().catch(() => {})
@@ -157,6 +250,16 @@ export function useSceneView() {
           Math.hypot(e.clientX-tap.clientX,e.clientY-tap.clientY)<=7) enter()
       tap = undefined
     }, options)
+    // A phone can already be in winter after a flick on the inline preview.
+    // Start the flight at blackout so it doesn't play beneath the outgoing page.
+    stage.addEventListener("click", e => {
+      if (active || !phone.matches || !(e.target instanceof Element)) return
+      const house = e.target.closest<HTMLButtonElement>("[data-house]")
+      if (house) {
+        e.stopPropagation()
+        enter(house)
+      }
+    }, options)
     canvas.addEventListener("keydown", e => {
       if (e.key === "Enter") { e.preventDefault(); enter() }
     }, options)
@@ -167,7 +270,13 @@ export function useSceneView() {
     document.addEventListener("fullscreenchange", () => {
       if (ownsScreen && !document.fullscreenElement) leave()
     }, options)
-    return () => { events.abort(); hideHint(); release() }
+    return () => {
+      events.abort()
+      curtain?.remove()
+      curtain = undefined
+      hideHint()
+      release()
+    }
   }, [])
   return {stage: ref, enterHint}
 }
